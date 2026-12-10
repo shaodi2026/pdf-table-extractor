@@ -1,0 +1,39 @@
+# pdf-table-extractor
+
+定位：零依赖 PDF 表格提取工具（纯 Python 标准库），从文本型 PDF 提取表格并导出 CSV/JSON/Markdown，附 Decimal 数字解析与质量报告；内置最小 PDF 写入器做示例与往返测试。
+
+## 功能清单
+- 容错读取：流扫描 + 前置字典，支持无压缩/FlateDecode/ASCIIHex/ASCII85；/Encrypt 抛 PdfEncryptedError，非 PDF 抛 PdfFormatError，不支持过滤器（DCTDecode/JBIG2Decode 等）记警告跳过、全不可解抛 PdfUnsupportedError
+- 文本提取：Tj/TJ（调整 < -250 插空格）/'/"/Tm/Td/TD/T*/Tf/BT/ET；字面字符串转义/八进制/嵌套括号，十六进制与 UTF-16BE 解码；产出 TextFragment(text,x,y,size,page)
+- 表格检测：行 y 容差 max(2,0.5*字号)，列 x 起点聚类（默认间隔 18pt），同列多片段空格拼接，参差行补空保留 raw_widths，表头启发式记录理由，跨页同宽合并去重复表头
+- 数字解析：Decimal，千分位/货币 $€£¥￥元/括号负数/尾随负号/百分比默认除以100（12.5%->0.125，可 raw）/万x10^4/亿x10^8，非数字 None
+- 导出：CSV（多表空行分隔）、JSON（numeric 模式数字转 JSON 数字、超精度保留十进制字符串）、Markdown（竖线转义、换行 <br>、无表头生成 col1..colN）
+- 质量报告：空单元格率、参差行、数字一致性、置信度=表头0.3+一致性0.3+完整性0.2+矩形度0.2，文本/JSON 渲染
+- 写入器：PDF 1.4、Helvetica、Tm+Tj、正确 xref、可选 FlateDecode；ASCII+Latin-1（读取器支持 UTF-16BE）
+- CLI：sample/extract/tables(--format csv|json|md --merge --numeric)/report(--json)，入口 pdf-tables，错误非零退出
+- 零依赖：Python 3.11+ 标准库
+
+## 测试
+- 182 个 unittest 测试全部通过，含行聚类传递闭包对照、数字 Decimal 回解析对照、随机表格往返对照（固定种子）与错误路径
+- 运行：PYTHONPATH=src python3 -m unittest discover -s tests -v
+
+## 性能基准（本机实测 2026-12-10）
+- 200 页/2,000 行合成 PDF（118,667 字节）：解析提取 0.514s，表格检测 0.202s，导出 0.040s，报告 0.130s，合计 0.886s，吞吐 2,258 行/秒
+- 复跑：PYTHONPATH=src python3 benchmarks/bench.py
+
+## 快速上手
+```bash
+PYTHONPATH=src python3 -m pdf_table_extractor sample --out sample.pdf
+PYTHONPATH=src python3 -m pdf_table_extractor tables sample.pdf --format md --merge
+PYTHONPATH=src python3 -m pdf_table_extractor report sample.pdf
+```
+
+## FAQ 摘要
+- 百分比：默认除以 100 得 0.125，percent_mode="raw" 保留 12.5
+- 图片流：不支持过滤器记警告跳过，其余照常；全不可解才抛 PdfUnsupportedError
+- 跨页：--merge 合并同宽表并去重复表头
+- 置信度：表头0.3+一致性0.3+完整性0.2+矩形度0.2，低分建议人工复核
+- 边界：仅文本型 PDF，无 OCR，加密报错，合并单元格落在最左列
+
+## 许可证
+MIT

@@ -1,0 +1,165 @@
+"""Data model: positioned text fragments, tables and quality reports.
+
+Coordinates follow the PDF convention: origin at the bottom-left of the page,
+units in points, ``y`` grows upwards.  A :class:`TextFragment` is one piece of
+text shown by a single text-showing operator (``Tj``/``TJ``/``'``/``"``) at a
+known position.  Table detection clusters fragments into rows and columns and
+produces :class:`Table` objects whose ``rows`` are already normalised to a
+rectangular grid (short rows padded with ``""``); ``raw_widths`` remembers how
+many cells each row had *before* padding so the quality report can count
+ragged rows honestly.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True)
+class TextFragment:
+    """One positioned piece of text extracted from a content stream."""
+
+    text: str
+    x: float
+    y: float
+    size: float = 12.0
+    page: int = 0
+
+    @property
+    def end_x(self) -> float:
+        """Approximate right edge using a 0.5em average glyph width."""
+        return self.x + 0.5 * self.size * len(self.text)
+
+    def is_blank(self) -> bool:
+        return not self.text.strip()
+
+
+@dataclass
+class Table:
+    """A rectangular grid of cell strings detected on one or more pages."""
+
+    rows: list[list[str]] = field(default_factory=list)
+    page: int = 0
+    pages: list[int] = field(default_factory=list)
+    has_header: bool = False
+    header_reason: str = ""
+    raw_widths: list[int] = field(default_factory=list)
+
+    @property
+    def n_rows(self) -> int:
+        return len(self.rows)
+
+    @property
+    def n_cols(self) -> int:
+        return max((len(row) for row in self.rows), default=0)
+
+    @property
+    def header(self) -> list[str]:
+        if self.has_header and self.rows:
+            return list(self.rows[0])
+        return []
+
+    @property
+    def body(self) -> list[list[str]]:
+        if self.has_header and self.rows:
+            return [list(row) for row in self.rows[1:]]
+        return [list(row) for row in self.rows]
+
+    def cell(self, row: int, col: int) -> str:
+        if 0 <= row < len(self.rows) and 0 <= col < len(self.rows[row]):
+            return self.rows[row][col]
+        return ""
+
+    def ragged_rows(self) -> int:
+        """Rows that needed padding to reach the table width."""
+        width = self.n_cols
+        if self.raw_widths:
+            return sum(1 for w in self.raw_widths if w < width)
+        return sum(1 for row in self.rows if len(row) < width)
+
+    def empty_cells(self) -> int:
+        return sum(1 for row in self.rows for value in row if value == "")
+
+    def total_cells(self) -> int:
+        return sum(len(row) for row in self.rows)
+
+    def empty_ratio(self) -> float:
+        total = self.total_cells()
+        if total == 0:
+            return 0.0
+        return self.empty_cells() / total
+
+    def column(self, index: int) -> list[str]:
+        return [row[index] if index < len(row) else "" for row in self.rows]
+
+    def to_dict(self) -> dict:
+        return {
+            "page": self.page,
+            "pages": list(self.pages) if self.pages else [self.page],
+            "has_header": self.has_header,
+            "header_reason": self.header_reason,
+            "n_rows": self.n_rows,
+            "n_cols": self.n_cols,
+            "rows": [list(row) for row in self.rows],
+        }
+
+
+@dataclass
+class TableQuality:
+    """Per-table quality metrics produced by the quality report."""
+
+    page: int
+    n_rows: int
+    n_cols: int
+    empty_ratio: float
+    ragged_rows: int
+    has_header: bool
+    numeric_consistency: float
+    confidence: float
+
+    def to_dict(self) -> dict:
+        return {
+            "page": self.page,
+            "n_rows": self.n_rows,
+            "n_cols": self.n_cols,
+            "empty_ratio": round(self.empty_ratio, 4),
+            "ragged_rows": self.ragged_rows,
+            "has_header": self.has_header,
+            "numeric_consistency": round(self.numeric_consistency, 4),
+            "confidence": round(self.confidence, 4),
+        }
+
+
+@dataclass
+class QualityReport:
+    """Whole-document quality summary across all detected tables."""
+
+    tables: list[TableQuality] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    pages: int = 0
+    fragments: int = 0
+
+    @property
+    def total_tables(self) -> int:
+        return len(self.tables)
+
+    @property
+    def total_rows(self) -> int:
+        return sum(item.n_rows for item in self.tables)
+
+    @property
+    def mean_confidence(self) -> float:
+        if not self.tables:
+            return 0.0
+        return sum(item.confidence for item in self.tables) / len(self.tables)
+
+    def to_dict(self) -> dict:
+        return {
+            "pages": self.pages,
+            "fragments": self.fragments,
+            "total_tables": self.total_tables,
+            "total_rows": self.total_rows,
+            "mean_confidence": round(self.mean_confidence, 4),
+            "warnings": list(self.warnings),
+            "tables": [item.to_dict() for item in self.tables],
+        }

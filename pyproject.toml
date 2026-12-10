@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pdf-table-extractor"
+version = "1.0.0"
+description = "Zero-dependency PDF table extraction: tolerant stream reader, positioned text, row/column clustering, Decimal cell parsing and CSV/JSON/Markdown export."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+authors = [{ name = "shaodi2026" }]
+keywords = ["pdf", "table-extraction", "csv", "markdown", "zero-dependency"]
+dependencies = []
+
+[project.scripts]
+pdf-tables = "pdf_table_extractor.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
