@@ -75,7 +75,8 @@ def cmd_report(args: argparse.Namespace) -> int:
     report = build_report(
         tables, pages=document.page_count,
         fragments=len(document.fragments), warnings=document.warnings,
-        page_stats=assess_pages(document))
+        page_stats=assess_pages(document),
+        declared_pages=document.declared_pages)
     if args.json:
         _emit(json.dumps(report.to_dict(), ensure_ascii=False, indent=2), args.out)
     else:

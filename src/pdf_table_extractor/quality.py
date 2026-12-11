@@ -118,23 +118,39 @@ def assess_pages(document) -> list[PageQuality]:
 
 def build_report(tables: list[Table], *, pages: int = 0, fragments: int = 0,
                  warnings: list[str] | None = None,
-                 page_stats: list[PageQuality] | None = None) -> QualityReport:
+                 page_stats: list[PageQuality] | None = None,
+                 declared_pages: int | None = None) -> QualityReport:
     """Build a whole-document quality report."""
+    report_warnings = list(warnings or [])
+    if declared_pages is not None and pages != declared_pages:
+        report_warnings.append(
+            f"page inventory mismatch: extracted {pages} page(s) but the "
+            f"document declares {declared_pages}; per-page numbers are "
+            f"suspect until the missing pages are accounted for")
     return QualityReport(
         tables=[assess_table(table) for table in tables],
         page_stats=list(page_stats or []),
-        warnings=list(warnings or []),
+        warnings=report_warnings,
         pages=pages,
         fragments=fragments,
+        declared_pages=declared_pages,
     )
 
 
 def render_text(report: QualityReport) -> str:
     """Render the report as stable, diff-friendly plain text."""
+    counts = report.verdict_counts
+    verdicts = " ".join(f"{name}={counts[name]}" for name in counts)
+    inventory = ("unknown" if report.inventory_ok is None
+                 else "ok" if report.inventory_ok else "MISMATCH")
+    declared = ("?" if report.declared_pages is None
+                else str(report.declared_pages))
     lines = [
-        f"pages={report.pages} fragments={report.fragments} "
+        f"pages={report.pages} declared_pages={declared} "
+        f"inventory={inventory} fragments={report.fragments} "
         f"tables={report.total_tables} rows={report.total_rows} "
         f"mean_confidence={report.mean_confidence:.2f}",
+        f"verdicts {verdicts}",
     ]
     for stat in report.page_stats:
         lines.append(

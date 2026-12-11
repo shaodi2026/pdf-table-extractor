@@ -147,6 +147,43 @@ class ScanGuardTests(unittest.TestCase):
             firings += [s for s in stats if s.verdict == "suspected-scan"]
         self.assertEqual(firings, [])
 
+    def test_declared_pages_parsed_from_page_tree(self):
+        document, _ = stats_for(hand_pdf(TEXT))
+        self.assertEqual(document.declared_pages, 1)
+        self.assertEqual(document.page_count, 1)
+
+    def test_inventory_mismatch_warns_and_headers_it(self):
+        """Declared /Count 3 but one extractable page: silent shrink."""
+        pdf = hand_pdf(TEXT).replace(b"/Count 1", b"/Count 3")
+        document, stats = stats_for(pdf)
+        report = build_report([], pages=document.page_count,
+                              page_stats=stats,
+                              declared_pages=document.declared_pages)
+        self.assertFalse(report.inventory_ok)
+        self.assertTrue(any("inventory mismatch" in w
+                            for w in report.warnings))
+        text = render_text(report)
+        self.assertIn("declared_pages=3", text)
+        self.assertIn("inventory=MISMATCH", text)
+
+    def test_inventory_ok_when_counts_agree(self):
+        document, stats = stats_for(hand_pdf(TEXT))
+        report = build_report([], pages=document.page_count,
+                              page_stats=stats,
+                              declared_pages=document.declared_pages)
+        self.assertTrue(report.inventory_ok)
+        self.assertIn("inventory=ok", render_text(report))
+
+    def test_header_carries_verdict_counts(self):
+        _, stats = stats_for(hand_pdf(b"q 500 0 0 700 56 46 cm /Im1 Do Q",
+                                      with_image=True))
+        report = build_report([], pages=1, page_stats=stats)
+        self.assertEqual(report.verdict_counts["suspected-scan"], 1)
+        self.assertEqual(report.verdict_counts["ok"], 0)
+        text = render_text(report)
+        self.assertIn("verdicts ok=0 near-blank=0 suspected-scan=1", text)
+        self.assertEqual(report.to_dict()["verdict_counts"]["suspected-scan"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

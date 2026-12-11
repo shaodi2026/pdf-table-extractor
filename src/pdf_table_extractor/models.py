@@ -172,6 +172,34 @@ class QualityReport:
     warnings: list[str] = field(default_factory=list)
     pages: int = 0
     fragments: int = 0
+    declared_pages: int | None = None
+
+    @property
+    def verdict_counts(self) -> dict[str, int]:
+        """Per-verdict page counts, zero-filled in a stable order.
+
+        Header-level counts let CI fail on a count changing (an
+        ok -> near-blank shift after a parser change is a regression
+        that per-page lines bury).
+        """
+        counts = {name: 0 for name in
+                  ("ok", "near-blank", "suspected-scan",
+                   "vertical-text", "rotated-page")}
+        for item in self.page_stats:
+            counts[item.verdict] = counts.get(item.verdict, 0) + 1
+        return counts
+
+    @property
+    def inventory_ok(self) -> bool | None:
+        """Extracted page inventory vs the document's declared /Count.
+
+        None when the document declares no parseable count.  A False
+        here means the inventory silently shrank (or grew) against
+        the document's own claim, so per-page numbers are suspect.
+        """
+        if self.declared_pages is None:
+            return None
+        return self.pages == self.declared_pages
 
     @property
     def total_tables(self) -> int:
@@ -190,6 +218,9 @@ class QualityReport:
     def to_dict(self) -> dict:
         return {
             "pages": self.pages,
+            "declared_pages": self.declared_pages,
+            "inventory_ok": self.inventory_ok,
+            "verdict_counts": self.verdict_counts,
             "fragments": self.fragments,
             "total_tables": self.total_tables,
             "total_rows": self.total_rows,

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- 质量报告头新增判定计数（ok/near-blank/suspected-scan/vertical-text/rotated-page）与页库存断言：提取页数对文档声明 /Count，不一致报 inventory=MISMATCH 并警告（CI 可按计数变化失败，静默缩页不再无声）。测试增至 196 个。
+
 ## 1.0.0 - 2026-12-10
 
 - 容错 PDF 读取：流扫描 + 前置字典解析，支持无压缩/FlateDecode/ASCIIHex/ASCII85；加密抛 PdfEncryptedError，非 PDF 抛 PdfFormatError，不支持过滤器记警告跳过、全不可解抛 PdfUnsupportedError。

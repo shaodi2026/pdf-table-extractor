@@ -76,6 +76,7 @@ class PdfDocument:
     warnings: list[str] = field(default_factory=list)
     streams: list[StreamInfo] = field(default_factory=list)
     version: str = ""
+    declared_pages: int | None = None
 
     @property
     def page_count(self) -> int:
@@ -241,6 +242,23 @@ def parse_page_boxes(data: bytes) -> list[tuple[float, float, int]]:
     return boxes
 
 
+_PAGES_COUNT_RE = re.compile(rb"/Type\s*/Pages\b[^>]{0,512}?/Count\s+(\d+)", re.S)
+
+
+def parse_declared_pages(data: bytes) -> int | None:
+    """The page tree's declared /Count (root /Pages node), if parseable.
+
+    The extracted page inventory is derived from content streams, so it
+    can silently shrink when a page's stream is missed.  Comparing it
+    against the document's own declared count is the assertion that
+    catches that: if the two disagree, no per-page number is trusted.
+    Nested /Pages nodes carry subtree counts, so the largest /Count in
+    the file is the root's.
+    """
+    counts = [int(m.group(1)) for m in _PAGES_COUNT_RE.finditer(data)]
+    return max(counts) if counts else None
+
+
 def read_pdf_bytes(data: bytes) -> PdfDocument:
     """Read a PDF from bytes and extract per-page text fragments."""
     version = check_header(data)
@@ -270,7 +288,8 @@ def read_pdf_bytes(data: bytes) -> PdfDocument:
         raise PdfFormatError("no content streams with text found in PDF")
     return PdfDocument(pages=pages, page_boxes=parse_page_boxes(data),
                        page_image_areas=image_areas, warnings=warnings,
-                       streams=streams, version=version)
+                       streams=streams, version=version,
+                       declared_pages=parse_declared_pages(data))
 
 
 def read_pdf(path: str | Path) -> PdfDocument:
