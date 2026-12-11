@@ -213,3 +213,28 @@ class ScanGuardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestThresholdMargins(unittest.TestCase):
+    def test_margins_in_native_units(self):
+        from pdf_table_extractor.quality import char_margin, ink_margin_pp
+        self.assertEqual(char_margin(47), -3)
+        self.assertEqual(char_margin(53), 3)
+        # 0.25% ink sits 0.05pp above the 0.2% near-blank edge.
+        self.assertAlmostEqual(ink_margin_pp(0.0025), 0.05, places=6)
+        # 1.5% ink sits 0.5pp below the 2% suspected-scan edge.
+        self.assertAlmostEqual(ink_margin_pp(0.015), -0.5, places=6)
+
+    def test_near_flip_three_widths_per_dimension(self):
+        from pdf_table_extractor.models import PageQuality
+        from pdf_table_extractor.quality import near_flip_counts
+        pages = [
+            PageQuality(page=1, extracted_chars=49, fragments=1, ink_coverage=0.0031),
+            PageQuality(page=2, extracted_chars=500, fragments=1, ink_coverage=0.0021),
+            PageQuality(page=3, extracted_chars=500, fragments=1, ink_coverage=0.5),
+        ]
+        counts = near_flip_counts(pages)
+        self.assertEqual(counts[0.05]["chars"], 1)
+        self.assertEqual(counts[0.05]["ink"], 1)
+        self.assertEqual(counts[0.05]["pooled"], 2)
+        self.assertEqual(counts[0.25]["pooled"], 2)

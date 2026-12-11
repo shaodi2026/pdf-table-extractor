@@ -117,7 +117,9 @@ def assess_page(page: int, fragments: list, *,
     return PageQuality(page=page, extracted_chars=chars,
                        fragments=len(fragments), ink_coverage=ink,
                        rotated_fragments=rotated, page_rotation=rotation,
-                       verdict=verdict, chars_per_ink=chars_per_ink)
+                       verdict=verdict, chars_per_ink=chars_per_ink,
+                       char_margin=char_margin(chars),
+                       ink_margin_pp=ink_margin_pp(ink))
 
 
 def assess_pages(document) -> list[PageQuality]:
@@ -187,3 +189,48 @@ def render_text(report: QualityReport) -> str:
     for warning in report.warnings:
         lines.append(f"warning: {warning}")
     return "\n".join(lines)
+
+# Threshold margins, in each dimension's native unit.  A verdict is only
+# as trustworthy as its distance from the line that produced it, so the
+# signed distance travels with the page: characters from the char line,
+# ink percentage points from the nearest ink edge.  Near-flip counts at
+# several band widths show whether the thresholds sit in empty space or
+# in a crowd; the band is reported at three widths so the choice of
+# width cannot quietly become a second fragile threshold.
+INK_EDGES = (NEAR_BLANK_MAX_INK, SCAN_MIN_INK)
+NEAR_FLIP_WIDTHS = (0.05, 0.10, 0.25)
+
+
+def char_margin(chars: int) -> int:
+    """Signed characters from the char threshold (negative = below)."""
+    return chars - SCAN_MAX_CHARS
+
+
+def ink_margin_pp(ink: float) -> float:
+    """Signed ink percentage points from the nearest ink edge."""
+    edge = min(INK_EDGES, key=lambda e: abs(ink - e))
+    return (ink - edge) * 100.0
+
+
+def _near(value: float, threshold: float, width: float) -> bool:
+    return abs(value - threshold) <= threshold * width
+
+
+def near_flip_counts(qualities) -> dict:
+    """Pages within +/-width of a threshold, per dimension and pooled.
+
+    Returns {width: {"chars": n, "ink": n, "pooled": n}} where pooled
+    counts a page once even if both dimensions are near.
+    """
+    out = {}
+    for width in NEAR_FLIP_WIDTHS:
+        chars_n = ink_n = pooled = 0
+        for q in qualities:
+            c = _near(q.extracted_chars, SCAN_MAX_CHARS, width)
+            i = any(_near(q.ink_coverage, e, width) for e in INK_EDGES)
+            chars_n += c
+            ink_n += i
+            pooled += (c or i)
+        out[width] = {"chars": chars_n, "ink": ink_n, "pooled": pooled}
+    return out
+

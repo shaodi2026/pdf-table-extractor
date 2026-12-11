@@ -154,6 +154,8 @@ class PageQuality:
     page_rotation: int = 0
     verdict: str = "ok"
     chars_per_ink: float = 0.0
+    char_margin: int = 0
+    ink_margin_pp: float = 0.0
 
     def to_dict(self) -> dict:
         return {
@@ -165,6 +167,8 @@ class PageQuality:
             "rotated_fragments": self.rotated_fragments,
             "page_rotation": self.page_rotation,
             "verdict": self.verdict,
+            "char_margin": self.char_margin,
+            "ink_margin_pp": round(self.ink_margin_pp, 3),
         }
 
 
@@ -193,6 +197,19 @@ class QualityReport:
         for item in self.page_stats:
             counts[item.verdict] = counts.get(item.verdict, 0) + 1
         return counts
+
+    @property
+    def near_flip_counts(self) -> dict:
+        """Pages within +/-5/10/25% of a guard threshold, per dimension.
+
+        Three widths, not one: a single band would just move the
+        fragile choice from the threshold to the band.  Chars and ink
+        are counted separately so crowding in one dimension cannot
+        hide inside a calm pooled number.
+        """
+        from .quality import near_flip_counts as _counts
+        return {f"{int(w * 100)}%": v
+                for w, v in _counts(self.page_stats).items()}
 
     @property
     def inventory_ok(self) -> bool | None:
@@ -226,6 +243,7 @@ class QualityReport:
             "declared_pages": self.declared_pages,
             "inventory_ok": self.inventory_ok,
             "verdict_counts": self.verdict_counts,
+            "near_flip_counts": self.near_flip_counts,
             "fragments": self.fragments,
             "total_tables": self.total_tables,
             "total_rows": self.total_rows,
