@@ -138,9 +138,12 @@ class PageQuality:
     ``ink_coverage`` is an estimate in [0, 1]: image XObject placement
     area plus a glyph-ink estimate (0.5em width x 1em height x 0.35 ink
     fill per character), divided by the page area.  ``verdict`` is one of
-    ``ok``, ``suspected-scan``, ``vertical-text``, ``rotated-page`` or
-    ``near-blank``; the raw numbers are always reported so the threshold
-    stays auditable.
+    ``ok``, ``suspected-scan``, ``partial-extraction``, ``sparse-text``,
+    ``vertical-text``, ``rotated-page`` or ``near-blank``; the raw
+    numbers are always reported so the threshold stays auditable.
+    ``chars_per_ink`` is extracted chars per unit of ink coverage: a
+    pure-text page sits near 19,000, an image-dominated page collapses
+    toward double digits.
     """
 
     page: int
@@ -150,6 +153,7 @@ class PageQuality:
     rotated_fragments: int = 0
     page_rotation: int = 0
     verdict: str = "ok"
+    chars_per_ink: float = 0.0
 
     def to_dict(self) -> dict:
         return {
@@ -157,6 +161,7 @@ class PageQuality:
             "extracted_chars": self.extracted_chars,
             "fragments": self.fragments,
             "ink_coverage": round(self.ink_coverage, 4),
+            "chars_per_ink": round(self.chars_per_ink, 1),
             "rotated_fragments": self.rotated_fragments,
             "page_rotation": self.page_rotation,
             "verdict": self.verdict,
@@ -183,8 +188,8 @@ class QualityReport:
         that per-page lines bury).
         """
         counts = {name: 0 for name in
-                  ("ok", "near-blank", "suspected-scan",
-                   "vertical-text", "rotated-page")}
+                  ("ok", "near-blank", "sparse-text", "suspected-scan",
+                   "partial-extraction", "vertical-text", "rotated-page")}
         for item in self.page_stats:
             counts[item.verdict] = counts.get(item.verdict, 0) + 1
         return counts

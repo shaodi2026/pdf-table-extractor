@@ -70,6 +70,12 @@ def assess_table(table: Table) -> TableQuality:
 # characters is where silent empty output hides.
 SCAN_MIN_INK = 0.02
 SCAN_MAX_CHARS = 50
+NEAR_BLANK_MAX_INK = 0.002
+# Chars per unit of ink coverage.  A pure-text page sits near 19,000
+# (12pt glyphs); a page whose ink is mostly an unread image collapses
+# toward double digits.  Below this floor the extracted text accounts
+# for too little of the ink to trust that the page was read.
+PARTIAL_MIN_CHARS_PER_INK = 1000.0
 GLYPH_INK_FACTOR = 0.35
 
 
@@ -87,12 +93,23 @@ def assess_page(page: int, fragments: list, *,
         * GLYPH_INK_FACTOR for frag in fragments)
     ink = min(1.0, (text_ink + image_area) / page_area)
     rotated = sum(1 for frag in fragments if frag.rotated)
+    chars_per_ink = chars / ink if ink > 0 else float(chars)
     if ink >= SCAN_MIN_INK and chars < SCAN_MAX_CHARS:
         verdict = "suspected-scan"
+    elif ink >= SCAN_MIN_INK and chars_per_ink < PARTIAL_MIN_CHARS_PER_INK:
+        # Enough chars to pass the absolute test, but the extracted
+        # text accounts for too little of the ink: most of the page
+        # was probably an image nobody read.
+        verdict = "partial-extraction"
     elif rotated > 0 and rotation == 0:
         verdict = "vertical-text"
     elif rotation in (90, 180, 270):
         verdict = "rotated-page"
+    elif chars < SCAN_MAX_CHARS and ink >= NEAR_BLANK_MAX_INK:
+        # The middle band: too much ink to call blank, too little
+        # text to call read.  Title-only, stamp-only and faint-scan
+        # pages land here and stay flagged instead of passing quietly.
+        verdict = "sparse-text"
     elif chars < SCAN_MAX_CHARS:
         verdict = "near-blank"
     else:
@@ -100,7 +117,7 @@ def assess_page(page: int, fragments: list, *,
     return PageQuality(page=page, extracted_chars=chars,
                        fragments=len(fragments), ink_coverage=ink,
                        rotated_fragments=rotated, page_rotation=rotation,
-                       verdict=verdict)
+                       verdict=verdict, chars_per_ink=chars_per_ink)
 
 
 def assess_pages(document) -> list[PageQuality]:
@@ -155,7 +172,9 @@ def render_text(report: QualityReport) -> str:
     for stat in report.page_stats:
         lines.append(
             f"page {stat.page} chars={stat.extracted_chars} "
-            f"ink={stat.ink_coverage:.2%} fragments={stat.fragments} "
+            f"ink={stat.ink_coverage:.2%} "
+            f"chars_per_ink={stat.chars_per_ink:.0f} "
+            f"fragments={stat.fragments} "
             f"rotated_fragments={stat.rotated_fragments} "
             f"rotation={stat.page_rotation} verdict={stat.verdict}")
     for idx, item in enumerate(report.tables):

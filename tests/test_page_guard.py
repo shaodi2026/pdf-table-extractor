@@ -94,14 +94,39 @@ class ScanGuardTests(unittest.TestCase):
         self.assertGreaterEqual(page.rotated_fragments, 1)
         self.assertEqual(page.verdict, "vertical-text")
 
-    def test_near_blank_logo_page_is_not_a_scan(self):
+    def test_logo_page_is_sparse_not_a_scan(self):
+        """Middle band: ink between 0.2% and 2%, almost no text.
+
+        A logo/title/stamp page is too inked to call blank and too
+        empty to call read, so it gets the explicit sparse-text flag
+        instead of passing quietly.
+        """
         content = (b"q 50 0 0 50 500 700 cm /Im1 Do Q "
                    b"BT /F1 12 Tf 72 720 Td (Logo) Tj ET")
         _, stats = stats_for(hand_pdf(content, with_image=True))
         page = stats[0]
         self.assertLess(page.extracted_chars, SCAN_MAX_CHARS)
         self.assertLess(page.ink_coverage, SCAN_MIN_INK)
+        self.assertEqual(page.verdict, "sparse-text")
+
+    def test_truly_blank_page_is_near_blank(self):
+        _, stats = stats_for(hand_pdf(b"BT ET"))
+        page = stats[0]
+        self.assertEqual(page.extracted_chars, 0)
+        self.assertLess(page.ink_coverage, 0.002)
         self.assertEqual(page.verdict, "near-blank")
+
+    def test_partial_extraction_flagged_by_ratio(self):
+        """71 chars pass the absolute test; the ratio does not."""
+        content = (b"BT /F1 12 Tf 72 720 Td (Figure 1: quarterly revenue "
+                   b"by region) Tj 0 -20 Td (Source: internal sales "
+                   b"ledger, audited March) Tj ET "
+                   b"q 660 0 0 660 56 46 cm /Im1 Do Q")
+        _, stats = stats_for(hand_pdf(content, with_image=True))
+        page = stats[0]
+        self.assertGreaterEqual(page.extracted_chars, SCAN_MAX_CHARS)
+        self.assertLess(page.chars_per_ink, 1000.0)
+        self.assertEqual(page.verdict, "partial-extraction")
 
     def test_normal_text_page_is_ok(self):
         _, stats = stats_for(hand_pdf(TEXT))
@@ -181,7 +206,8 @@ class ScanGuardTests(unittest.TestCase):
         self.assertEqual(report.verdict_counts["suspected-scan"], 1)
         self.assertEqual(report.verdict_counts["ok"], 0)
         text = render_text(report)
-        self.assertIn("verdicts ok=0 near-blank=0 suspected-scan=1", text)
+        self.assertIn("verdicts ok=0 near-blank=0 sparse-text=0 "
+                      "suspected-scan=1", text)
         self.assertEqual(report.to_dict()["verdict_counts"]["suspected-scan"], 1)
 
 

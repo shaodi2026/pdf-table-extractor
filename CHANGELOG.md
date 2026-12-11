@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 扫描守卫补两档：中间带 sparse-text（字符<50 且墨迹 0.2%–2%，标题/印章/淡扫描页显式标记不再静默通过）与 partial-extraction（墨迹≥2% 且每单位墨迹字符数<1000，抓「60 字过关但整页是未读图片」）；逐页行与 JSON 新增 chars_per_ink。夹具证据表 benchmarks/page-guard-fixtures.md（8 类手写夹具实测）。测试增至 198 个。
 - 质量报告头新增判定计数（ok/near-blank/suspected-scan/vertical-text/rotated-page）与页库存断言：提取页数对文档声明 /Count，不一致报 inventory=MISMATCH 并警告（CI 可按计数变化失败，静默缩页不再无声）。测试增至 196 个。
 
 ## 1.0.0 - 2026-12-10
