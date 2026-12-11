@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from pdf_table_extractor.export import export_tables
-from pdf_table_extractor.quality import build_report
+from pdf_table_extractor.quality import assess_pages, build_report
 from pdf_table_extractor.reader import read_pdf_bytes
 from pdf_table_extractor.tables import detect_tables, merge_tables
 from pdf_table_extractor.writer import build_pdf, layout_table
@@ -67,7 +67,8 @@ def main() -> int:
 
     start = time.perf_counter()
     report = build_report(merged, pages=document.page_count,
-                          fragments=len(document.fragments))
+                          fragments=len(document.fragments),
+                          page_stats=assess_pages(document))
     t_report = time.perf_counter() - start
     print(f"report_s={t_report:.3f}")
     print(f"mean_confidence={report.mean_confidence:.2f}")

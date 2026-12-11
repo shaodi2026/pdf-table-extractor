@@ -18,7 +18,7 @@ plus reader warnings (for example skipped unsupported streams).
 
 from __future__ import annotations
 
-from .models import QualityReport, Table, TableQuality
+from .models import PageQuality, QualityReport, Table, TableQuality
 from .numbers import is_numeric
 
 
@@ -65,11 +65,64 @@ def assess_table(table: Table) -> TableQuality:
     )
 
 
+# Scan-guard thresholds.  The numbers are always reported per page, so
+# these stay auditable: a page with real ink but almost no extracted
+# characters is where silent empty output hides.
+SCAN_MIN_INK = 0.02
+SCAN_MAX_CHARS = 50
+GLYPH_INK_FACTOR = 0.35
+
+
+def assess_page(page: int, fragments: list, *,
+                page_box: tuple[float, float, int] = (612.0, 792.0, 0),
+                image_area: float = 0.0) -> PageQuality:
+    """Per-page numbers: extracted chars, ink coverage, rotation state."""
+    width, height, rotation = page_box
+    if rotation in (90, 270):
+        width, height = height, width
+    page_area = max(width * height, 1.0)
+    chars = sum(len("".join(frag.text.split())) for frag in fragments)
+    text_ink = sum(
+        len("".join(frag.text.split())) * 0.5 * frag.size * frag.size
+        * GLYPH_INK_FACTOR for frag in fragments)
+    ink = min(1.0, (text_ink + image_area) / page_area)
+    rotated = sum(1 for frag in fragments if frag.rotated)
+    if ink >= SCAN_MIN_INK and chars < SCAN_MAX_CHARS:
+        verdict = "suspected-scan"
+    elif rotated > 0 and rotation == 0:
+        verdict = "vertical-text"
+    elif rotation in (90, 180, 270):
+        verdict = "rotated-page"
+    elif chars < SCAN_MAX_CHARS:
+        verdict = "near-blank"
+    else:
+        verdict = "ok"
+    return PageQuality(page=page, extracted_chars=chars,
+                       fragments=len(fragments), ink_coverage=ink,
+                       rotated_fragments=rotated, page_rotation=rotation,
+                       verdict=verdict)
+
+
+def assess_pages(document) -> list[PageQuality]:
+    """Assess every page of a :class:`PdfDocument`."""
+    stats: list[PageQuality] = []
+    for index, fragments in enumerate(document.pages):
+        box = (document.page_boxes[index]
+               if index < len(document.page_boxes) else (612.0, 792.0, 0))
+        area = (document.page_image_areas[index]
+                if index < len(document.page_image_areas) else 0.0)
+        stats.append(assess_page(index, fragments, page_box=box,
+                                 image_area=area))
+    return stats
+
+
 def build_report(tables: list[Table], *, pages: int = 0, fragments: int = 0,
-                 warnings: list[str] | None = None) -> QualityReport:
+                 warnings: list[str] | None = None,
+                 page_stats: list[PageQuality] | None = None) -> QualityReport:
     """Build a whole-document quality report."""
     return QualityReport(
         tables=[assess_table(table) for table in tables],
+        page_stats=list(page_stats or []),
         warnings=list(warnings or []),
         pages=pages,
         fragments=fragments,
@@ -83,6 +136,12 @@ def render_text(report: QualityReport) -> str:
         f"tables={report.total_tables} rows={report.total_rows} "
         f"mean_confidence={report.mean_confidence:.2f}",
     ]
+    for stat in report.page_stats:
+        lines.append(
+            f"page {stat.page} chars={stat.extracted_chars} "
+            f"ink={stat.ink_coverage:.2%} fragments={stat.fragments} "
+            f"rotated_fragments={stat.rotated_fragments} "
+            f"rotation={stat.page_rotation} verdict={stat.verdict}")
     for idx, item in enumerate(report.tables):
         lines.append(
             f"table {idx} page={item.page} rows={item.n_rows} cols={item.n_cols} "

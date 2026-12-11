@@ -46,6 +46,8 @@ pages=2 fragments=32 tables=2 merged_rows=7
 
 --- quality report ---
 pages=2 fragments=32 tables=1 rows=7 mean_confidence=1.00
+page 0 chars=118 ink=0.55% fragments=20 rotated_fragments=0 rotation=0 verdict=ok
+page 1 chars=60 ink=0.30% fragments=12 rotated_fragments=0 rotation=0 verdict=ok
 table 0 page=0 rows=7 cols=4 header=yes empty=0.00% ragged=0 numeric_consistency=1.00 confidence=1.00
 
 --- numeric parsing ---
@@ -66,7 +68,7 @@ N/A -> None
 | 表格检测 | 行按 y 容差 `max(2, 0.5*字号)` 聚类；列按 x 起点聚类（间隔阈值 18pt 可调），同列多片段空格拼接；参差行补空并保留原始宽度；表头启发式（全文本 + 字号更大/正文含数字）并记录判定理由；跨页同宽合并、重复表头自动去重 |
 | 数字解析 | 单元格转 Decimal：千分位、货币符号 $€£¥￥ 与元、括号负数 `(1,234)`、尾随负号、百分比（默认除以 100，`12.5% -> 0.125`，可切 raw）、中文单位万（×10^4）/亿（×10^8）；非数字返回 None 不抛错 |
 | 导出 | CSV（标准 csv 模块、多表空行分隔）、JSON（可选 numeric 模式把数字单元格转 JSON 数字，超 float 精度时保留精确十进制字符串）、Markdown 管道表（转义竖线、换行转 `<br>`，无表头时生成 col1..colN） |
-| 质量报告 | 每表空单元格率、参差行数、数字一致性、置信度（表头 0.3 + 一致性 0.3 + 完整性 0.2 + 矩形度 0.2，公式透明）；文本与 JSON 两种渲染，含读取警告 |
+| 质量报告 | 每表空单元格率、参差行数、数字一致性、置信度（表头 0.3 + 一致性 0.3 + 完整性 0.2 + 矩形度 0.2，公式透明）；每页另报数字：页码、提取字符数、墨迹覆盖占比（图片放置面积加字形墨迹估算除以页面积）、旋转片段数与页旋转角，判定分 ok / suspected-scan（墨迹≥2% 且字符<50）/ vertical-text / rotated-page / near-blank，数字常驻使阈值可审计；纯图片页也计为页不再静默丢弃；文本与 JSON 两种渲染，含读取警告 |
 | 内置 PDF 写入器 | 生成结构合法的 PDF 1.4（Helvetica、Tm 定位、正确 xref 偏移、可选压缩）；用于示例、基准与往返测试：写入 → 读取 → 提取可还原单元格。写入器面向 ASCII+Latin-1（Helvetica 无中文字形），读取器支持 UTF-16BE，中文数字单位在解析层测试 |
 | CLI 子命令 | `sample`（生成示例 PDF）、`extract`（逐页文本行）、`tables`（--format csv/json/md、--merge、--numeric）、`report`（质量报告，--json）；错误以非零码退出并在 stderr 给明确信息 |
 | 零依赖 | 仅 Python 标准库，Python 3.11+；可直接 `PYTHONPATH=src` 运行，也可按 `pyproject.toml` 安装（入口 `pdf-tables`） |
@@ -104,7 +106,7 @@ print(parse_decimal("3.5万"))                  # Decimal('35000.0')
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
 
-共 182 个测试，全部通过。包含三组随机对照（固定种子）：行聚类 vs 传递闭包朴素分组对照、数字解析 vs Decimal 格式化回解析对照、随机表格写入 → 读取往返对照；另有加密、非 PDF、不支持过滤器、损坏压缩流等错误路径测试。
+共 192 个测试，全部通过。新增每页扫描守卫测试（手写独立 PDF 夹具：扫描图片页、/Rotate 页、竖排文字页、近空白 logo 页四类分开夹具）；守卫在既有语料 203 页上实测触发 suspected-scan 0 次（202 页 ok、1 页 near-blank 为 18 字符小表夹具）。包含三组随机对照（固定种子）：行聚类 vs 传递闭包朴素分组对照、数字解析 vs Decimal 格式化回解析对照、随机表格写入 → 读取往返对照；另有加密、非 PDF、不支持过滤器、损坏压缩流等错误路径测试。
 
 ## 与同类工具的差异
 

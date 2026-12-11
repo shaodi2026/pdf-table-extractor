@@ -24,6 +24,7 @@ class TextFragment:
     y: float
     size: float = 12.0
     page: int = 0
+    rotated: bool = False
 
     @property
     def end_x(self) -> float:
@@ -131,10 +132,43 @@ class TableQuality:
 
 
 @dataclass
+class PageQuality:
+    """Per-page extraction metrics: the numbers behind the scan guard.
+
+    ``ink_coverage`` is an estimate in [0, 1]: image XObject placement
+    area plus a glyph-ink estimate (0.5em width x 1em height x 0.35 ink
+    fill per character), divided by the page area.  ``verdict`` is one of
+    ``ok``, ``suspected-scan``, ``vertical-text``, ``rotated-page`` or
+    ``near-blank``; the raw numbers are always reported so the threshold
+    stays auditable.
+    """
+
+    page: int
+    extracted_chars: int
+    fragments: int
+    ink_coverage: float
+    rotated_fragments: int = 0
+    page_rotation: int = 0
+    verdict: str = "ok"
+
+    def to_dict(self) -> dict:
+        return {
+            "page": self.page,
+            "extracted_chars": self.extracted_chars,
+            "fragments": self.fragments,
+            "ink_coverage": round(self.ink_coverage, 4),
+            "rotated_fragments": self.rotated_fragments,
+            "page_rotation": self.page_rotation,
+            "verdict": self.verdict,
+        }
+
+
+@dataclass
 class QualityReport:
     """Whole-document quality summary across all detected tables."""
 
     tables: list[TableQuality] = field(default_factory=list)
+    page_stats: list[PageQuality] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     pages: int = 0
     fragments: int = 0
@@ -161,5 +195,6 @@ class QualityReport:
             "total_rows": self.total_rows,
             "mean_confidence": round(self.mean_confidence, 4),
             "warnings": list(self.warnings),
+            "page_stats": [item.to_dict() for item in self.page_stats],
             "tables": [item.to_dict() for item in self.tables],
         }

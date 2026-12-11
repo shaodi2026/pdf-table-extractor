@@ -22,7 +22,7 @@ from pathlib import Path
 from .content import fragments_to_lines
 from .errors import PdfError
 from .export import export_tables
-from .quality import build_report, render_text
+from .quality import assess_pages, build_report, render_text
 from .reader import read_pdf
 from .tables import detect_tables, merge_tables
 from .writer import sample_pdf
@@ -74,7 +74,8 @@ def cmd_report(args: argparse.Namespace) -> int:
     document, tables = _load_tables(args.file, merge=args.merge)
     report = build_report(
         tables, pages=document.page_count,
-        fragments=len(document.fragments), warnings=document.warnings)
+        fragments=len(document.fragments), warnings=document.warnings,
+        page_stats=assess_pages(document))
     if args.json:
         _emit(json.dumps(report.to_dict(), ensure_ascii=False, indent=2), args.out)
     else:

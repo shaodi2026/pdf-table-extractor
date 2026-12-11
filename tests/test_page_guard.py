@@ -1,0 +1,152 @@
+"""Per-page scan guard: numbers first, verdict second.
+
+Fixtures here are hand-built PDF bytes (not the bundled writer), so the
+reader is tested against pages it did not produce itself.  Four page
+kinds that a boolean flag would conflate are fixtured separately:
+scanned image page, /Rotate page with upright text, vertical text
+(rotated glyphs, no page rotation), and a near-blank page with a logo.
+"""
+
+import unittest
+import zlib
+
+from pdf_table_extractor.quality import (SCAN_MAX_CHARS, SCAN_MIN_INK,
+                                         assess_page, assess_pages,
+                                         build_report, render_text)
+from pdf_table_extractor.reader import read_pdf_bytes
+from pdf_table_extractor.writer import sample_pdf, table_pdf
+
+IMAGE_STREAM = zlib.compress(b"\x80" * 300)
+
+
+def hand_pdf(content: bytes, *, rotate: int = 0,
+             with_image: bool = False) -> bytes:
+    """Minimal one-page PDF assembled by hand (independent fixture)."""
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    ]
+    resources = b"<< /Font << /F1 5 0 R >>"
+    if with_image:
+        resources += b" /XObject << /Im1 6 0 R >>"
+    resources += b" >>"
+    page = (b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            + (b"/Rotate %d " % rotate if rotate else b"")
+            + b"/Resources " + resources + b" /Contents 4 0 R >>")
+    objects.append(page)
+    objects.append(b"<< /Length %d >>\nstream\n" % len(content)
+                   + content + b"\nendstream")
+    objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+    if with_image:
+        objects.append(
+            b"<< /Type /XObject /Subtype /Image /Width 10 /Height 10 "
+            b"/ColorSpace /DeviceRGB /BitsPerComponent 8 "
+            b"/Filter /FlateDecode /Length %d >>\nstream\n" % len(IMAGE_STREAM)
+            + IMAGE_STREAM + b"\nendstream")
+    out = bytearray(b"%PDF-1.4\n")
+    for i, body in enumerate(objects, start=1):
+        out += b"%d 0 obj\n" % i + body + b"\nendobj\n"
+    out += b"trailer\n<< /Root 1 0 R >>\n%%EOF\n"
+    return bytes(out)
+
+
+TEXT = (b"BT /F1 12 Tf 72 720 Td (Item Qty Price Total) Tj "
+        b"0 -20 Td (Widget A 12 10.50 126.00) Tj "
+        b"0 -20 Td (Widget B 3 1200.00 3600.00) Tj ET")
+
+
+def stats_for(pdf: bytes):
+    document = read_pdf_bytes(pdf)
+    return document, assess_pages(document)
+
+
+class ScanGuardTests(unittest.TestCase):
+    def test_scanned_page_fires_with_numbers(self):
+        pdf = hand_pdf(b"q 500 0 0 700 56 46 cm /Im1 Do Q",
+                       with_image=True)
+        _, stats = stats_for(pdf)
+        self.assertEqual(len(stats), 1)
+        page = stats[0]
+        self.assertEqual(page.extracted_chars, 0)
+        self.assertGreater(page.ink_coverage, 0.5)
+        self.assertEqual(page.verdict, "suspected-scan")
+
+    def test_image_only_page_is_not_dropped(self):
+        pdf = hand_pdf(b"q 500 0 0 700 56 46 cm /Im1 Do Q",
+                       with_image=True)
+        document, _ = stats_for(pdf)
+        self.assertEqual(document.page_count, 1)
+        self.assertEqual(document.fragments, [])
+
+    def test_rotated_page_extracts_and_reports_rotation(self):
+        _, stats = stats_for(hand_pdf(TEXT, rotate=90))
+        page = stats[0]
+        self.assertEqual(page.page_rotation, 90)
+        self.assertGreater(page.extracted_chars, SCAN_MAX_CHARS)
+        self.assertEqual(page.verdict, "rotated-page")
+
+    def test_vertical_text_is_its_own_verdict(self):
+        content = (b"BT /F1 12 Tf 0 1 -1 0 100 100 Tm "
+                   b"(Vertical column header text) Tj ET")
+        _, stats = stats_for(hand_pdf(content))
+        page = stats[0]
+        self.assertEqual(page.page_rotation, 0)
+        self.assertGreaterEqual(page.rotated_fragments, 1)
+        self.assertEqual(page.verdict, "vertical-text")
+
+    def test_near_blank_logo_page_is_not_a_scan(self):
+        content = (b"q 50 0 0 50 500 700 cm /Im1 Do Q "
+                   b"BT /F1 12 Tf 72 720 Td (Logo) Tj ET")
+        _, stats = stats_for(hand_pdf(content, with_image=True))
+        page = stats[0]
+        self.assertLess(page.extracted_chars, SCAN_MAX_CHARS)
+        self.assertLess(page.ink_coverage, SCAN_MIN_INK)
+        self.assertEqual(page.verdict, "near-blank")
+
+    def test_normal_text_page_is_ok(self):
+        _, stats = stats_for(hand_pdf(TEXT))
+        page = stats[0]
+        self.assertGreater(page.extracted_chars, SCAN_MAX_CHARS)
+        self.assertEqual(page.verdict, "ok")
+
+    def test_numbers_are_recorded_not_just_flag(self):
+        _, stats = stats_for(hand_pdf(b"q 500 0 0 700 56 46 cm /Im1 Do Q",
+                                      with_image=True))
+        payload = stats[0].to_dict()
+        self.assertEqual(payload["page"], 0)
+        self.assertEqual(payload["extracted_chars"], 0)
+        self.assertGreater(payload["ink_coverage"], 0.5)
+
+    def test_report_renders_page_numbers(self):
+        document, stats = stats_for(hand_pdf(TEXT))
+        report = build_report([], pages=document.page_count,
+                              fragments=len(document.fragments),
+                              page_stats=stats)
+        text = render_text(report)
+        self.assertIn("page 0 chars=", text)
+        self.assertIn("ink=", text)
+        self.assertIn("verdict=ok", text)
+        self.assertEqual(report.to_dict()["page_stats"][0]["verdict"], "ok")
+
+    def test_assess_page_thresholds_are_named_constants(self):
+        self.assertEqual(SCAN_MAX_CHARS, 50)
+        self.assertEqual(SCAN_MIN_INK, 0.02)
+        page = assess_page(3, [], page_box=(612.0, 792.0, 0),
+                           image_area=612.0 * 792.0 * 0.5)
+        self.assertEqual(page.verdict, "suspected-scan")
+        self.assertEqual(page.page, 3)
+
+    def test_guard_silent_on_writer_fixture_corpus(self):
+        """Existing writer-generated corpus: guard must not fire."""
+        corpus = [table_pdf([["Item", "Qty"], ["Apple", "3"],
+                             ["Pear", "5"]]),
+                  sample_pdf(pages=2)]
+        firings = []
+        for pdf in corpus:
+            _, stats = stats_for(pdf)
+            firings += [s for s in stats if s.verdict == "suspected-scan"]
+        self.assertEqual(firings, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

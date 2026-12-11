@@ -239,6 +239,7 @@ def extract_fragments(data: bytes, page: int = 0) -> list[TextFragment]:
     size = 12.0
     leading = 0.0
     in_text = False
+    rotated = False
 
     def advance(text: str) -> None:
         nonlocal x
@@ -247,7 +248,8 @@ def extract_fragments(data: bytes, page: int = 0) -> list[TextFragment]:
     def show(text: str) -> None:
         if text == "":
             return
-        fragments.append(TextFragment(text=text, x=x, y=y, size=size, page=page))
+        fragments.append(TextFragment(text=text, x=x, y=y, size=size,
+                                      page=page, rotated=rotated))
         advance(text)
 
     def newline() -> None:
@@ -268,6 +270,7 @@ def extract_fragments(data: bytes, page: int = 0) -> list[TextFragment]:
             in_text = True
             x = y = line_x = line_y = 0.0
             leading = 0.0
+            rotated = False
         elif operator == "ET":
             in_text = False
         elif operator == "Tf":
@@ -279,6 +282,9 @@ def extract_fragments(data: bytes, page: int = 0) -> list[TextFragment]:
             if nums:
                 x, y = nums[4], nums[5]
                 line_x, line_y = x, y
+                # a b c d e f: b/c carry rotation or skew.  Vertical text
+                # (rotated glyphs, no /Rotate page flag) shows up here.
+                rotated = abs(nums[1]) > 0.01 or abs(nums[2]) > 0.01
         elif operator in ("Td", "TD"):
             nums = _numbers(operands, 2)
             if nums:
@@ -350,3 +356,44 @@ def fragments_to_lines(fragments: list[TextFragment],
         line.sort(key=lambda f: f.x)
         result.append(" ".join(f.text for f in line))
     return result
+
+
+def image_ink_area(data: bytes) -> float:
+    """Total placement area (pt^2) of image XObjects drawn by ``Do``.
+
+    Tracks the current transformation matrix set by ``cm`` (with a
+    ``q``/``Q`` stack); each ``Do`` paints the unit square through that
+    matrix, so the painted area is ``|a*d - b*c|``.  Inline images
+    (``BI``) are not measured; scanned pages in the wild overwhelmingly
+    use XObjects.
+    """
+    tokenizer = _Tokenizer(data)
+    operands: list = []
+    matrix = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    stack: list[tuple] = []
+    area = 0.0
+    while True:
+        token = tokenizer.next_token()
+        if token is None:
+            break
+        if not isinstance(token, str) or token.startswith("/"):
+            operands.append(token)
+            continue
+        if token == "q":
+            stack.append(matrix)
+        elif token == "Q":
+            if stack:
+                matrix = stack.pop()
+        elif token == "cm":
+            nums = _numbers(operands, 6)
+            if nums:
+                a, b, c, d, e, f = nums
+                ma, mb, mc, md, me, mf = matrix
+                matrix = (a * ma + b * mc, a * mb + b * md,
+                          c * ma + d * mc, c * mb + d * md,
+                          e * ma + f * mc + me, e * mb + f * md + mf)
+        elif token == "Do":
+            a, b, c, d, _, _ = matrix
+            area += abs(a * d - b * c)
+        operands = []
+    return area

@@ -32,7 +32,7 @@ import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .content import extract_fragments
+from .content import extract_fragments, image_ink_area
 from .errors import PdfEncryptedError, PdfFormatError, PdfUnsupportedError
 from .models import TextFragment
 
@@ -60,7 +60,10 @@ class StreamInfo:
         if self.decoded is None:
             return False
         data = self.decoded
-        return b"BT" in data or b"Tj" in data or b"TJ" in data
+        # Image-only streams (scanned pages) count as pages too: a page
+        # with ink but no text must surface in the report, not vanish.
+        return (b"BT" in data or b"Tj" in data or b"TJ" in data
+                or re.search(rb"\bDo\b", data) is not None)
 
 
 @dataclass
@@ -68,6 +71,8 @@ class PdfDocument:
     """Result of reading a PDF: per-page fragments plus diagnostics."""
 
     pages: list[list[TextFragment]] = field(default_factory=list)
+    page_boxes: list[tuple[float, float, int]] = field(default_factory=list)
+    page_image_areas: list[float] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     streams: list[StreamInfo] = field(default_factory=list)
     version: str = ""
@@ -208,6 +213,34 @@ def check_encryption(data: bytes) -> None:
             "this zero-dependency reader does not decrypt documents")
 
 
+_PAGE_DICT_RE = re.compile(rb"/Type\s*/Page(?![a-zA-Z])")
+_MEDIABOX_RE = re.compile(
+    rb"/MediaBox\s*\[\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\]")
+_ROTATE_RE = re.compile(rb"/Rotate\s+(-?\d+)")
+
+
+def parse_page_boxes(data: bytes) -> list[tuple[float, float, int]]:
+    """Per-page (width, height, rotation) from /Type /Page dictionaries.
+
+    Tolerant and order-based, matching the stream-scanning page
+    assignment.  Pages without a parseable box fall back to US Letter
+    (612x792) with rotation 0 at report time.
+    """
+    boxes: list[tuple[float, float, int]] = []
+    for match in _PAGE_DICT_RE.finditer(data):
+        window = data[match.start():match.start() + 1024]
+        box = _MEDIABOX_RE.search(window)
+        if box:
+            x1, y1, x2, y2 = (float(v) for v in box.groups())
+            width, height = abs(x2 - x1), abs(y2 - y1)
+        else:
+            width, height = 612.0, 792.0
+        rotate = _ROTATE_RE.search(window)
+        rotation = int(rotate.group(1)) % 360 if rotate else 0
+        boxes.append((width, height, rotation))
+    return boxes
+
+
 def read_pdf_bytes(data: bytes) -> PdfDocument:
     """Read a PDF from bytes and extract per-page text fragments."""
     version = check_header(data)
@@ -217,6 +250,7 @@ def read_pdf_bytes(data: bytes) -> PdfDocument:
         raise PdfFormatError("no stream objects found: not a readable PDF")
     warnings: list[str] = []
     pages: list[list[TextFragment]] = []
+    image_areas: list[float] = []
     unsupported = 0
     for info in streams:
         if not info.ok:
@@ -226,6 +260,7 @@ def read_pdf_bytes(data: bytes) -> PdfDocument:
         if info.looks_like_content():
             page_index = len(pages)
             pages.append(extract_fragments(info.decoded or b"", page=page_index))
+            image_areas.append(image_ink_area(info.decoded or b""))
     if not pages:
         if unsupported:
             raise PdfUnsupportedError(
@@ -233,8 +268,9 @@ def read_pdf_bytes(data: bytes) -> PdfDocument:
                 + "; ".join(warnings),
                 feature="stream-filter")
         raise PdfFormatError("no content streams with text found in PDF")
-    return PdfDocument(pages=pages, warnings=warnings, streams=streams,
-                       version=version)
+    return PdfDocument(pages=pages, page_boxes=parse_page_boxes(data),
+                       page_image_areas=image_areas, warnings=warnings,
+                       streams=streams, version=version)
 
 
 def read_pdf(path: str | Path) -> PdfDocument:

@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from pdf_table_extractor.export import tables_to_markdown
 from pdf_table_extractor.numbers import parse_decimal
-from pdf_table_extractor.quality import build_report, render_text
+from pdf_table_extractor.quality import assess_pages, build_report, render_text
 from pdf_table_extractor.reader import read_pdf_bytes
 from pdf_table_extractor.tables import detect_tables, merge_tables
 from pdf_table_extractor.writer import sample_pdf
@@ -32,7 +32,8 @@ def main() -> int:
     print("--- quality report ---")
     report = build_report(merged, pages=document.page_count,
                           fragments=len(document.fragments),
-                          warnings=document.warnings)
+                          warnings=document.warnings,
+                          page_stats=assess_pages(document))
     print(render_text(report))
     print()
     print("--- numeric parsing ---")
